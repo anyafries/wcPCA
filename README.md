@@ -1,6 +1,6 @@
-# Worst-case low-rank approximation (wcPCA)
+# Worst-case low-rank approximations (wcPCA)
 
-This repository contains the code for the research paper *Worst-case low rank approximation*.
+This repository contains the code for the research paper [Worst-case low-rank approximations](https://arxiv.org/abs/2603.11304).
 
 ## Setup
 
@@ -11,7 +11,7 @@ python -m venv venv_wcPCA
 source venv_wcPCA/bin/activate
 ```
 
-2. Install the minPCA package
+2. Install the [minPCA package](https://github.com/anyafries/minPCA)
 
 ```bash
 # Navigate to where you want to clone minPCA
@@ -71,7 +71,7 @@ See [`comparison/`](https://github.com/anyafries/wcPCA/tree/main/comparison) for
 
 Section 6.1. corresponds to the directory `fluxnet/`. 
 Data are available upon reasonable request.
-Running the following produces Figure 8, Figure C.i, and Figure C.ii.
+Running the following produces Figures 1, 8, C.i, and C.ii.
 
 ```bash
 cd application/fluxnet
