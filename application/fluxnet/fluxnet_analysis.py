@@ -364,7 +364,7 @@ def compare_errs_across_pcs(df, ax, y, method1, method2, relative=True,
 
     sns.boxplot(data=df_diffs, x='n_components', 
                 y='relative_diff' if relative else 'diff', 
-                ax=ax, width=0.7, linewidth=1,
+                ax=ax, width=0.7, linewidth=0.8,
                 boxprops=dict(facecolor="#A4D4E0"), fliersize=3)
     
 
@@ -558,7 +558,7 @@ def plot_boxplot_comparison_grid(wc_in_df, wc_out_df, methods, method_labels,
         If provided, overlay scatter points for the specified seed.
     """
     n_methods = len(methods)
-    fig, axes = plt.subplots(2, n_methods, figsize=(6, 2.7),
+    fig, axes = plt.subplots(2, n_methods, figsize=(6.8, 2.5),
                               sharex=True, sharey=True)
 
     for row, (method, method_label) in enumerate(zip(methods, method_labels)):
@@ -820,7 +820,9 @@ def main(rerun=False):
     # Plot 1: Boxplot comparison grid (suppl.)
     print("  Plot 1: Boxplot comparison grid with/out highlight")
     plot_boxplot_comparison_grid(
-        wc_in_df, wc_out_df, COMPARISON_METHODS, COMPARISON_METHODS_LABEL,
+        wc_in_df, wc_out_df, 
+        COMPARISON_METHODS + ['avgcovPCA'], 
+        COMPARISON_METHODS_LABEL + ['avgcovPCA'],
         save_path=FIGURES_DIR / "fluxnet_boxplot_comparison_grid.pdf"
     )
     plot_boxplot_comparison_grid(

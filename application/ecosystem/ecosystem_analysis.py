@@ -647,6 +647,9 @@ def main(rerun=False):
         save_path=FIGURES_DIR / "ecosystem_combined.pdf"
     )
 
+    print("\nResults for avgcovPCA:")
+    print(errs_df[errs_df['method'] == 'Average covariance'][['n_components', 'wc_var', 'pooled_var']])
+
     print(f"\nDone! Figures saved to: {FIGURES_DIR}")
 
 
