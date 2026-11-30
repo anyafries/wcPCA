@@ -38,6 +38,14 @@ HETEROGENEITY_LEVELS = [(2, 5), (1, 2), (0.5, 1), (0, 0.5)]
 
 FIGURE_ABS   = Path(f'figures/{FIGSUBDIR}/sim5_absolute.png')
 
+
+def tol_tag(opt_tol):
+    """File-name tag for opt_tol. Tolerances >= 1e-6 keep the original
+    integer naming in units of 1e-6 (1e-4 -> '100'), so existing caches still
+    load; smaller ones use scientific notation (1e-7 -> '1e-07')."""
+    scaled = opt_tol * 1e6
+    return str(int(scaled)) if scaled >= 1 else f'{opt_tol:.0e}'
+
 METHOD_COLORS = {
     'PCA':    "#b41f1f",
     'minPCA': '#2f85c3',
@@ -265,8 +273,8 @@ def run_simulation(prob_source, opt_tol, max_iters, results_miss,
         for het_idx, (a, b) in enumerate(HETEROGENEITY_LEVELS):
             print(f"\nSeed {seed}, heterogeneity a={a}, b={b}")
             data_prefix = f'results/sim5/{SUBDIR}/s{seed}_h{het_idx}'
-            full_prefix = f'results/sim5/{SUBDIR}/s{seed}_h{het_idx}_src{int(prob_source * 100)}_opt{int(opt_tol * 1e6)}_mi{max_iters}'
-            cache_file = f's{seed}_h{het_idx}_src{int(prob_source * 100)}_opt{int(opt_tol * 1e6)}_mi{max_iters}_nrowtest{N_ROW_TEST}_ntestenvs{N_TEST_ENVS}'
+            full_prefix = f'results/sim5/{SUBDIR}/s{seed}_h{het_idx}_src{int(prob_source * 100)}_opt{tol_tag(opt_tol)}_mi{max_iters}'
+            cache_file = f's{seed}_h{het_idx}_src{int(prob_source * 100)}_opt{tol_tag(opt_tol)}_mi{max_iters}_nrowtest{N_ROW_TEST}_ntestenvs{N_TEST_ENVS}'
             cache_file += '_eval.csv'
             eval_cache = cache_dir / cache_file
 
@@ -592,12 +600,13 @@ def main():
         help="Source observation probability (default: 0.1)",
     )
     parser.add_argument(
-        "--opt_tol", type=float, default=1e-4,
-        help="Optimization tolerance for poolMC and maxMC (default: 1e-4)",
+        "--opt_tol", type=float, default=1e-7,
+        help="Stop poolMC/maxMC once the objective changes by less than "
+             "this between iterations (default: 1e-7)",
     )
     parser.add_argument(
-        "--max_iters", type=int, default=100,
-        help="Maximum iterations for poolMC and maxMC (default: 50)",
+        "--max_iters", type=int, default=1000,
+        help="Maximum iterations for poolMC and maxMC (default: 1000)",
     )
     parser.add_argument(
         "--start_seed", type=int, default=0,
@@ -622,7 +631,7 @@ def main():
 
     plt.style.use('jmlr.mplstyle')
 
-    file_suffix = f'src{int(prob_source * 100)}_opt{int(opt_tol * 1e6)}_mi{max_iters}'
+    file_suffix = f'src{int(prob_source * 100)}_opt{tol_tag(opt_tol)}_mi{max_iters}'
     file_suffix += f'_seed{SEEDS[0]}-{SEEDS[-1]}_nrowtest{N_ROW_TEST}_ntestenvs{N_TEST_ENVS}'
     results = Path(f'results/sim5/{SUBDIR}/{file_suffix}.csv')
     print(f"Results file: {results}")
