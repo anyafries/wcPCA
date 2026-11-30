@@ -1,3 +1,43 @@
+# TODOs for version 2
+
+1. Update reproducibility of sampling data. 
+      - Issue: `generate_data` in `simulations/sim5_maxmc.py` samples with
+        `rng.multivariate_normal(..., method='eigh')`, which eigendecomposes each
+        rank-10 covariance. When two eigenvalues are nearly equal, the returned
+        eigenvectors, and hence the samples, depend on the number of BLAS threads.
+        With the same seed, 32 of the 100 sim5 configs get different data under
+        1 vs 64 threads (each thread count is reproducible on its own).
+      - Potential solution: sample from the known factor instead of decomposing the covariance.
+          - `utils.get_random_covs` builds `C = Qtilde @ Lambda_tilde @ Qtilde.T`, then
+            divides by `trace(C)`. Add an option (e.g. `return_factors=True`) that also
+            returns `F = Qtilde @ sqrt(Lambda_tilde) / sqrt(trace(C))` (p x 2*rank), so
+            `C = F @ F.T`. Keep the default return unchanged: sim1-4 and `comparison/`
+            call it too.
+          - In `sim5_maxmc.py`: scale `F` like the covs (`F * NORM_CST`), pass factors
+            instead of covs through `make_covs`, `generate_data` and `eval_on_test_cov`,
+            and sample `X = Z @ F.T` with `Z = rng.standard_normal((nrow, F.shape[1]))`.
+            Compute it as `np.einsum('nk,pk->np', Z, F)`: in a trial this gave
+            bit-identical data across thread counts for 96 of 100 configs (the rest
+            differed by ~1e-16), vs 0 of 100 with `@`.
+          - Test envs are the training covs while `N_TEST_ENVS = 0`. For convex-hull test
+            envs `sum_k w_k C_k`, the exact factor is `np.hstack([sqrt(w_k) * F_k])`, so
+            `sample_from_convex_hull` would need to return its weights.
+      - Check: generate the data of all 100 configs with `OMP_NUM_THREADS=1` and with 64
+        threads; they should agree to ~1e-15.
+      - Consequences:
+          - Every draw changes, so results are comparable to the old ones only in
+            distribution, not point by point. All figures must be regenerated.
+          - Cache file names don't record the sampler, and `s{seed}_h{h}_minpca_r.npz`
+            doesn't depend on any setting, so old cache files would be silently reused
+            with the new data. Use a new results subdirectory (e.g. a suffix on `SUBDIR`)
+            or delete the old cache.
+      - Possibly also affected (not checked): `sim3_finite_sample.py`, `sim4_het_noise.py`
+        and `sim5_maxmc_mcam.py` also call `multivariate_normal` on `get_random_covs` covariances.
+
+2. Consistent `n_restarts` for minPCA
+
+3. Go through issues in the paper one by one
+
 # Worst-case low-rank approximations (wcPCA)
 
 This repository contains the code for the research paper [Worst-case low-rank approximations](https://arxiv.org/abs/2603.11304).
