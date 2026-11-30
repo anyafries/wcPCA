@@ -115,29 +115,61 @@ def update_U(V, observed_entries, observed_indices, nrow, rank):
     return Us
 
 
+def _col_normal_eqs(U, rows, cols, y, ncol, rank):
+    """
+    Per-column normal equations of one env, for all columns at once:
+        G[j] = sum_{i: (i,j) observed} u_i u_i^T     (ncol, rank, rank)
+        b[j] = sum_{i: (i,j) observed} y_ij u_i      (ncol, rank)
+    np.bincount(cols, w) sums w over the observed entries of each column
+    (a group-by-sum), so no loop over columns is needed. G is symmetric,
+    so only its upper triangle is computed.
+    """
+    Ur = U[rows]                                    # (n_obs, rank): u_i per entry
+    G = np.empty((ncol, rank, rank))
+    b = np.empty((ncol, rank))
+    for a in range(rank):
+        b[:, a] = np.bincount(cols, Ur[:, a] * y, minlength=ncol)
+        for c in range(a, rank):
+            G[:, a, c] = G[:, c, a] = np.bincount(
+                cols, Ur[:, a] * Ur[:, c], minlength=ncol)
+    return G, b
+
+
 def update_V_pool(Us, observed_entries, observed_indices, ncol, rank):
-    """V-update for pooled framework using numpy lstsq."""
-    V = np.zeros((ncol, rank))
-    num_e = len(Us)
-    
-    for j in range(ncol):
-        U_j_list = []
-        y_j_list = []
-        
-        for s in range(num_e):
+    """
+    V-update for pooled framework: for each column j,
+    V[j] = argmin_v sum_s sum_{i: (i,j) observed in env s} (u_{s,i}^T v - y_{s,ij})^2.
+    """
+    # Pool the per-column normal equations over envs
+    G = np.zeros((ncol, rank, rank))
+    b = np.zeros((ncol, rank))
+    counts = np.zeros(ncol, dtype=int)
+    for s in range(len(Us)):
+        rows, cols = observed_indices[s]
+        G_s, b_s = _col_normal_eqs(Us[s], rows, cols, observed_entries[s],
+                                   ncol, rank)
+        G += G_s
+        b += b_s
+        counts += np.bincount(cols, minlength=ncol)
+
+    V = np.zeros((ncol, rank))      # columns never observed stay 0
+
+    # Fast path: columns with >= rank observed entries, all at once
+    ok = counts >= rank
+    if ok.any():
+        V[ok] = np.linalg.solve(G[ok], b[ok][..., None])[..., 0]
+
+    # Fallback: columns with 0 < count < rank (G[j] singular), lstsq
+    # gives the minimum-norm solution as before
+    for j in np.flatnonzero((counts > 0) & ~ok):
+        U_j, y_j = [], []
+        for s in range(len(Us)):
             rows, cols = observed_indices[s]
             mask = (cols == j)
-            
-            if np.any(mask):
-                U_j_list.append(Us[s][rows[mask], :])
-                y_j_list.append(observed_entries[s][mask])
-                
-        if U_j_list:
-            # Stack equations across all environments for column j
-            U_j = np.vstack(U_j_list)
-            y_j = np.concatenate(y_j_list)
-            V[j, :] = np.linalg.lstsq(U_j, y_j, rcond=None)[0]
-            
+            U_j.append(Us[s][rows[mask]])
+            y_j.append(observed_entries[s][mask])
+        V[j] = np.linalg.lstsq(np.vstack(U_j), np.concatenate(y_j),
+                               rcond=None)[0]
     return V
 
 
