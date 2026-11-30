@@ -34,7 +34,8 @@ def compute_objective(Us, V, observed_entries, observed_indices, type='wc'):
 def init_U_svd_simple(observed_entries, observed_indices, nrow, ncol, rank):
     """
     Standard SVD initialization.
-    Fills a zero-matrix with observed entries and takes the top 'rank' left singular vectors.
+    Fills a zero-matrix with observed entries and takes the top 'rank' left 
+    singular vectors.
     """
     num_e = len(observed_entries)
     Us = []
@@ -55,26 +56,61 @@ def init_U_svd_simple(observed_entries, observed_indices, nrow, ncol, rank):
     return Us
 
 
+# ************************************************************ #
+#            Row-wise least squares (vectorised)               #
+# ************************************************************ #
+
+def _row_layout(rows, cols, nrow, rank):
+    """
+    check if data has exactly k entries in every row:
+    generate_missing_entries picks exactly k columns in every row, and np.where 
+    returns the entries row by row, so the entries reshape to (nrow, k).
+    Returns 
+    - the (nrow, k) array of column indices, or 
+    - None if the mask is not laid out like that, or 
+    - None if k < rank (then the per-row systems are underdetermined and need lstsq).
+    """
+    k = len(cols) // nrow
+    if k < rank or k * nrow != len(cols):
+        return None
+    if not np.array_equal(rows, np.repeat(np.arange(nrow), k)):
+        return None
+    return cols.reshape(nrow, k)
+
+
 def update_U(V, observed_entries, observed_indices, nrow, rank):
-    """Universal U-update using numpy lstsq (same for pool and wc)."""
+    """
+    Universal U-update (same for pool and wc): for each env and row i,
+    U[i] = argmin_u ||V[C_i] u - y_i||_2, where C_i are the columns observed
+    in row i and y_i the observed values.
+    """
     Us = []
-    num_e = len(observed_entries)
-    
-    for s in range(num_e):
-        U = np.zeros((nrow, rank))
+    for s in range(len(observed_entries)):
         rows, cols = observed_indices[s]
         values = observed_entries[s]
-        
-        for i in range(nrow):
-            mask = (rows == i)
-            item_indices = cols[mask]
-            
-            if len(item_indices) > 0:
-                V_i = V[item_indices]  # Shape: (num_items_i, rank)
-                y_i = values[mask]     # Shape: (num_items_i,)
-                # Solve U_i * V_i^T = y_i
-                U[i, :] = np.linalg.lstsq(V_i, y_i, rcond=None)[0]
-                
+        C = _row_layout(rows, cols, nrow, rank)
+
+        if C is not None:
+            # Fast path: solve all rows at once via each row's
+            # (rank x rank) normal equations  A_i^T A_i u = A_i^T y_i.
+            #
+            # Note: minimiser of ||A_i u − y_i||^2 solves A_i^T A_i u = A_i^T y_i; 
+            # which is a (rank x rank) linear system per row instead of a 
+            # (k x rank) least-squares problem.
+            Y = values.reshape(C.shape)                 # (nrow, k)
+            A = V[C]                                    # (nrow, k, rank)
+            G = np.einsum('nkr,nks->nrs', A, A)         # (nrow, rank, rank): G_i = A_i^T A_i
+            b = np.einsum('nkr,nk->nr', A, Y)           # (nrow, rank): b_i = A_i^T y_i
+            U = np.linalg.solve(G, b[..., None])[..., 0]
+        else:
+            # Fallback: row-by-row lstsq (irregular mask or k < rank)
+            U = np.zeros((nrow, rank))
+            for i in range(nrow):
+                mask = (rows == i)
+                item_indices = cols[mask]
+                if len(item_indices) > 0:
+                    U[i, :] = np.linalg.lstsq(V[item_indices], values[mask],
+                                              rcond=None)[0]
         Us.append(U)
     return Us
 
@@ -192,18 +228,13 @@ def pca(cov):
 # ************************************************************ #
 
 def impute_X_pinv(right_factor, observed_indices, Ms_true):
-    n_envs = len(Ms_true)
-    nrow = Ms_true[0].shape[0]
-    rank = right_factor.shape[1]
-    Us_hat = [np.zeros((nrow, rank)) for _ in range(n_envs)]
-    for i in range(n_envs):
-        rows, cols = observed_indices[i]
-        for j in range(nrow):
-            obs_cols = cols[rows == j]
-            R_obs = right_factor[obs_cols]       # (n_obs, rank)
-            y_obs = Ms_true[i][j, obs_cols]      # (n_obs,)
-            Us_hat[i][j, :] = np.linalg.lstsq(R_obs, y_obs, rcond=None)[0]
-    return Us_hat
+    """
+    Left factor of each env by row-wise least squares on the observed
+    entries, with the right factor held fixed: the same problem as update_U.
+    """
+    observed_entries = [M[idx] for M, idx in zip(Ms_true, observed_indices)]
+    return update_U(right_factor, observed_entries, observed_indices,
+                    nrow=Ms_true[0].shape[0], rank=right_factor.shape[1])
 
 
 def get_Mhat_from_right_factor(right_factor, observed_indices_test, Ms_true):
