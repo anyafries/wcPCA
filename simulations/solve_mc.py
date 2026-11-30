@@ -1,5 +1,6 @@
 import cvxpy as cp
 import numpy as np
+import scipy.sparse as sp
 from math import sqrt
 
 def compute_objective(Us, V, observed_entries, observed_indices, type='wc'):
@@ -173,22 +174,59 @@ def update_V_pool(Us, observed_entries, observed_indices, ncol, rank):
     return V
 
 
-def update_V_wc(Us, observed_entries, observed_indices, nrow, ncol, rank):
-    """V-update for worst-case framework using cvxpy."""
-    V_T = cp.Variable((rank, ncol))
-    errors = []
-    num_e = len(Us)
-    
-    for s in range(num_e):
-        diff = (Us[s] @ V_T)[observed_indices[s]] - observed_entries[s]
-        errors.append(cp.norm(diff, p='fro') / sqrt(nrow))
-        
-    # Minimax objective
-    obj = cp.Minimize(cp.max(cp.hstack(errors)))
-    prob = cp.Problem(obj)
-    prob.solve(solver=cp.SCS)
-    
-    return (V_T.value).T
+def update_V_wc(Us, observed_entries, observed_indices, nrow, ncol, rank,
+                solver=cp.CLARABEL):
+    """
+    V-update for worst-case framework:
+        min_V max_s ||P_Omega_s(U_s V^T) - y_s||_F / sqrt(nrow_s).
+
+    Each observed entry lies in exactly one column, so with G[j], b[j] from
+    _col_normal_eqs, Cholesky G[j] = L[j] L[j]^T and z[j] = L[j]^{-1} b[j]:
+        ||P_Omega_s(U_s V^T) - y_s||^2 = sum_j ||L[j]^T V[j] - z[j]||^2 + r_s,
+        r_s = ||y_s||^2 - sum_j ||z[j]||^2   (>= 0, does not depend on V).
+    So env s's residual norm equals the norm of a vector of length
+    ncol*rank + 1 instead of one entry per observed value: the same function
+    of V, with much smaller cones.
+
+    nrow is unused: each env is scaled by its own number of rows,
+    Us[s].shape[0], as in compute_objective.
+    """
+    x = cp.Variable(ncol * rank)    # V row by row: x[j*rank:(j+1)*rank] = V[j]
+    t = cp.Variable()               # epigraph variable for the max over envs
+    try:
+        cons = []
+        for s in range(len(Us)):
+            rows, cols = observed_indices[s]
+            y = observed_entries[s]
+            G, b = _col_normal_eqs(Us[s], rows, cols, y, ncol, rank)
+            L = np.linalg.cholesky(G)                       # (ncol, rank, rank)
+            z = np.linalg.solve(L, b[..., None])[..., 0]    # (ncol, rank)
+            r = max(float(y @ y - np.sum(z * z)), 0.0)      # clip rounding below 0
+            B = sp.block_diag(list(np.swapaxes(L, 1, 2)),   # blocks L[j]^T
+                              format='csr')
+            resid = cp.hstack([B @ x - z.ravel(), np.array([sqrt(r)])])
+            cons.append(cp.SOC(t, resid / sqrt(Us[s].shape[0])))
+    except np.linalg.LinAlgError:
+        # Fallback: original formulation, used when some G[j] is singular
+        # (a column with < rank observed entries in some env)
+        V = cp.reshape(x, (ncol, rank), order='C')
+        cons = [
+            cp.norm((Us[s] @ V.T)[observed_indices[s]] - observed_entries[s],
+                    'fro') / sqrt(Us[s].shape[0]) <= t
+            for s in range(len(Us))
+        ]
+
+    prob = cp.Problem(cp.Minimize(t), cons)
+    status = None
+    try:
+        prob.solve(solver=solver)
+        status = prob.status
+    except cp.SolverError:
+        pass
+    if status not in (cp.OPTIMAL, cp.OPTIMAL_INACCURATE):
+        print(f"\t({solver} status {status}; falling back to SCS)")
+        prob.solve(solver=cp.SCS)
+    return x.value.reshape(ncol, rank)
 
 
 def solve_mcam_multienv(observed_entries, observed_indices, nrow, ncol, rank, 
@@ -205,8 +243,6 @@ def solve_mcam_multienv(observed_entries, observed_indices, nrow, ncol, rank,
     objPrevious = np.inf
     losses = [] if store_history else None
 
-    
-    
     for t in range(max_iters):
         # 1. Update V (Right step)
         if type == 'pool':
